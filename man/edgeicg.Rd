@@ -41,6 +41,8 @@ edgeicg(
   genes = NULL,
   leak_genes = c("all", "tested"),
   leak = NULL,
+  leak_pool = c("median", "q1", "none"),
+  min_support = 30,
   ...
 )
 }
@@ -139,7 +141,20 @@ not change with the genes chosen for testing. This costs one extra pass over all
 \code{"tested"}: only the genes in \code{genes}; faster, but the leak then depends on that selection.}
 
 \item{leak}{optional leak coefficients to reuse instead of fitting them: an \code{EdgeICG} fit or its \code{pairs}
-table (columns \code{receiver}, \code{sender}, \code{lambda}, \code{mu}). Pairs without a value get no leak correction.}
+table (columns \code{receiver}, \code{sender}, \code{lambda}, \code{mu}). Pairs without a value get no leak correction. Pooled
+coefficients (a fit or table with a \code{leak_status} column, or a table with a \code{status} column) are used as
+given; others are pooled (\code{leak_pool}).}
+
+\item{leak_pool}{how the leak coefficients of receiver-sender pairs with little contact are handled. "median"
+(default): every pair's estimate is shrunk toward the median of the well-supported pairs (contact support >=
+\code{min_support}) of its receiver type (all well-supported pairs if it has none), with weight support / (support +
+\code{min_support}); pairs without a usable estimate (little contact, or lambda outside 0 to 1 or mu outside -1 to 1) get
+that median. "q1": the first quartile for lambda instead (less correction). "none": no pooling; pairs with
+support below \code{min_support} or without a usable estimate are not corrected. Contact support is the receivers'
+contact shares of the sender type, summed over the receivers (about the number of fully touching receivers).
+\code{fit$pairs} keeps \code{support}, \code{leak_status}, \code{lambda_raw} and \code{mu_raw}.}
+
+\item{min_support}{see \code{leak_pool} (default 30).}
 
 \item{...}{further engine settings: \code{huber}, \code{scale}, \code{max_size}, \code{prior_sd}, \code{cs_level}, \code{k}, \code{sigma_p},
 \code{sigma_n}, \code{bin}.}

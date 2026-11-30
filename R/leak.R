@@ -1,4 +1,4 @@
-# Pooling of the leak coefficients across receiver-sender pairs (same rule as lrmap's lrmap_leak()).
+# Pooling of the leak coefficients across receiver-sender pairs.
 # Each usable estimate (lambda in [0, 1], mu in [-1, 1]) is shrunk toward the pooled value of its receiver type with
 # weight support / (support + S0), support = the receivers' contact shares of the sender type, summed (about the
 # number of fully touching receivers). Pairs without a usable estimate get the pooled value. Pooled value: median

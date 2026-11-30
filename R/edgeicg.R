@@ -15,12 +15,12 @@
 #'   `"tested"`: only the genes in `genes`; faster, but the leak then depends on that selection.
 #' @param leak optional leak coefficients to reuse instead of fitting them: an `EdgeICG` fit or its `pairs`
 #'   table (columns `receiver`, `sender`, `lambda`, `mu`). Pairs without a value get no leak correction. Pooled
-#'   coefficients (a fit or table with a `leak_status` column, or a table with a `status` column such as from
-#'   `lrmap::lrmap_leak()`) are used as given; others are pooled (`leak_pool`).
+#'   coefficients (a fit or table with a `leak_status` column, or a table with a `status` column) are used as
+#'   given; others are pooled (`leak_pool`).
 #' @param leak_pool how the leak coefficients of receiver-sender pairs with little contact are handled. "median"
 #'   (default): every pair's estimate is shrunk toward the median of the well-supported pairs (contact support >=
 #'   `min_support`) of its receiver type (all well-supported pairs if it has none), with weight support / (support +
-#'   `min_support`); pairs without a usable estimate (little contact, or outside lambda in [0, 1], mu in [-1, 1]) get
+#'   `min_support`); pairs without a usable estimate (little contact, or lambda outside 0 to 1 or mu outside -1 to 1) get
 #'   that median. "q1": the first quartile for lambda instead (less correction). "none": no pooling; pairs with
 #'   support below `min_support` or without a usable estimate are not corrected. Contact support is the receivers'
 #'   contact shares of the sender type, summed over the receivers (about the number of fully touching receivers).
