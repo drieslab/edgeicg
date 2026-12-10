@@ -95,13 +95,14 @@ The Rust kernels are the matrix cross-products of the sweeps, the hotspot of the
 
 \item{threads}{threads per process for the Rust kernels (default: 1 with workers, all cores without).}
 
-\item{calibrate}{run the toroidal-shift calibration of the niche scale (recommended).}
+\item{calibrate}{run the toroidal-shift calibration of the paracrine and niche scales (recommended; see
+Details). \code{FALSE}: plain HC3 standard errors at every scale.}
 
 \item{calib_cond}{also calibrate the conditional (all-sender) niche z (secondary output).}
 
 \item{attribute}{attribute niche screen hits to senders.}
 
-\item{B, min_shift}{number of shifts and minimum shift (microns) of the calibration.}
+\item{B, min_shift}{number of shifts and minimum shift (microns) of the calibration (both scales).}
 
 \item{q_thr}{FDR threshold for the niche screen hits that are attributed.}
 
@@ -118,7 +119,7 @@ FALSE keeps them in the design.}
 fit (one cheap detection pass). Such genes have no testable entry; without the prefilter they still enter
 the regression of the leak coefficients across genes.}
 
-\item{seed}{seed of the calibration shifts.}
+\item{seed}{seed of the calibration shifts (the same shifts for both scales).}
 
 \item{verbose}{progress messages.}
 
@@ -158,8 +159,13 @@ contact shares of the sender type, summed over the receivers (about the number o
 
 \item{min_support}{see \code{leak_pool} (default 30).}
 
-\item{...}{further engine settings: \code{huber}, \code{scale}, \code{max_size}, \code{prior_sd}, \code{cs_level}, \code{k}, \code{sigma_p},
-\code{sigma_n}, \code{bin}.}
+\item{...}{further engine settings; any other name is an error. \code{huber} (Huber constant of the leak
+regression across genes, 1.345), \code{scale} (expression scale, 100), \code{max_size}, \code{prior_sd}, \code{cs_level}
+(attribution: senders per model, prior effect sizes, credible-set level), \code{k}, \code{sigma_p}, \code{sigma_n}, \code{bin},
+\code{max_k} (exposures, as in \code{\link[=edgeicg_exposures]{edgeicg_exposures()}}; ignored when \code{ex} is given), \code{local_p} (entries with a
+heterogeneity p below this are kept in the \code{local} and \code{region} detail tables, 0.1).
+A full garbage collection runs after every window to bound peak memory; \code{options(edgeicg.gc = FALSE)}
+turns it off.}
 }
 \value{
 an \code{EdgeICG} object; see \code{\link[=edgeicg_results]{edgeicg_results()}}.
@@ -169,3 +175,40 @@ Tests, for every receiver type, sender type and gene, whether the receiver's exp
 exposure to the sender at contact, paracrine and niche scale, after removing transcripts leaked from
 touching neighbours. See the package description for the model.
 }
+\section{Spatial calibration}{
+The tests use HC3 standard errors, which treat cells as independent. Paracrine and niche exposures vary
+smoothly over the tissue, so when expression has spatial structure that the model does not explain (zonation,
+gradients of cell state), these tests are anti-conservative. With \code{calibrate = TRUE} both scales are calibrated
+against a null in which the sender types are moved across the tissue: \code{B} toroidal shifts of at least
+\code{min_shift} microns on the exposure grid (\code{bin}), which keep the spatial structure of exposure and of expression
+and break their link. For every receiver-sender pair, the variance inflation is the median over the pair's
+testable genes of the mean over shifts of the squared HC3 z of the shifted exposure, and at least 1. It
+multiplies the variance of every test of the pair at that scale.
+\itemize{
+\item \strong{Niche screen:} the shifted niche exposure of the sender, adjusted for the contact and paracrine design,
+as the screen is.
+\item \strong{Paracrine:} for every shift, a shifted copy of the whole exposure design is read from grid fields: every
+sender at contact, paracrine and niche scale (Gaussian fields of the median contact distance, \code{sigma_p} and
+\code{sigma_n}; \code{bin}, 10 microns by default, should stay below about \code{sigma_p / 2}). The shifted paracrine
+exposure of the sender is adjusted for the fitted design and for the other shifted exposures, and tested
+against the residual of the fit. The other shifted exposures are needed: a paracrine effect is estimated net
+of the contact and niche exposure of the same cells, and a shifted paracrine exposure tested on its own
+overstates the inflation 2 to 7 times.
+\item \strong{Contact} is not calibrated: contact shares vary from cell to cell (0 or 1 false contact calls in the
+simulations below).
+}
+
+\code{fit$calibration} has one value per row of \code{fit$pairs}: \code{infl_para} and \code{infl_marg} (paracrine and niche
+screen; \code{raw_para}, \code{raw_marg} before the floor at 1) and \code{infl_cond} (conditional niche z). The paracrine
+\code{se}, \code{z} and \code{q} are calibrated; effects are unchanged. The omnibus (\code{fit$omni}, contact + paracrine) uses the
+calibrated paracrine variance and keeps the HC3 correlation of the two estimates. Region and patch standard
+errors carry the pair's inflation at paracrine and niche scale. The inflation is a median over the tested
+genes, so calibrated standard errors change slightly with \code{genes}.
+
+On simulated null sections with clustered cell types and a smooth spatial trend per gene (25,000 and 99,000
+cells, about 1,900 tests), false paracrine calls fell from 189 and 194 to 4 and 1, and the share of p < 0.05
+from 0.29 and 0.32 to 0.07 and 0.05; without trends the inflation is 1. The calibration adds about 40\% to
+the run time. A pair has one inflation for all its genes: genes with stronger trends than the pair's median
+stay somewhat anti-conservative, and \code{covariates} (e.g. \code{\link[=spatial_basis]{spatial_basis()}}) remain useful for known gradients.
+}
+

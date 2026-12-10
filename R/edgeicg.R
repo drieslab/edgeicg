@@ -4,6 +4,42 @@
 #' exposure to the sender at contact, paracrine and niche scale, after removing transcripts leaked from
 #' touching neighbours. See the package description for the model.
 #'
+#' @details
+#' # Spatial calibration
+#' The tests use HC3 standard errors, which treat cells as independent. Paracrine and niche exposures vary
+#' smoothly over the tissue, so when expression has spatial structure that the model does not explain (zonation,
+#' gradients of cell state), these tests are anti-conservative. With `calibrate = TRUE` both scales are calibrated
+#' against a null in which the sender types are moved across the tissue: `B` toroidal shifts of at least
+#' `min_shift` microns on the exposure grid (`bin`), which keep the spatial structure of exposure and of expression
+#' and break their link. For every receiver-sender pair, the variance inflation is the median over the pair's
+#' testable genes of the mean over shifts of the squared HC3 z of the shifted exposure, and at least 1. It
+#' multiplies the variance of every test of the pair at that scale.
+#'
+#' * **Niche screen:** the shifted niche exposure of the sender, adjusted for the contact and paracrine design,
+#'   as the screen is.
+#' * **Paracrine:** for every shift, a shifted copy of the whole exposure design is read from grid fields: every
+#'   sender at contact, paracrine and niche scale (Gaussian fields of the median contact distance, `sigma_p` and
+#'   `sigma_n`; `bin`, 10 microns by default, should stay below about `sigma_p / 2`). The shifted paracrine
+#'   exposure of the sender is adjusted for the fitted design and for the other shifted exposures, and tested
+#'   against the residual of the fit. The other shifted exposures are needed: a paracrine effect is estimated net
+#'   of the contact and niche exposure of the same cells, and a shifted paracrine exposure tested on its own
+#'   overstates the inflation 2 to 7 times.
+#' * **Contact** is not calibrated: contact shares vary from cell to cell (0 or 1 false contact calls in the
+#'   simulations below).
+#'
+#' `fit$calibration` has one value per row of `fit$pairs`: `infl_para` and `infl_marg` (paracrine and niche
+#' screen; `raw_para`, `raw_marg` before the floor at 1) and `infl_cond` (conditional niche z). The paracrine
+#' `se`, `z` and `q` are calibrated; effects are unchanged. The omnibus (`fit$omni`, contact + paracrine) uses the
+#' calibrated paracrine variance and keeps the HC3 correlation of the two estimates. Region and patch standard
+#' errors carry the pair's inflation at paracrine and niche scale. The inflation is a median over the tested
+#' genes, so calibrated standard errors change slightly with `genes`.
+#'
+#' On simulated null sections with clustered cell types and a smooth spatial trend per gene (25,000 and 99,000
+#' cells, about 1,900 tests), false paracrine calls fell from 189 and 194 to 4 and 1, and the share of p < 0.05
+#' from 0.29 and 0.32 to 0.07 and 0.05; without trends the inflation is 1. The calibration adds about 40% to
+#' the run time. A pair has one inflation for all its genes: genes with stronger trends than the pair's median
+#' stay somewhat anti-conservative, and `covariates` (e.g. [spatial_basis()]) remain useful for known gradients.
+#'
 #' @param counts raw counts, genes x cells: a `dgCMatrix` or dense matrix, a GiottoDisk expression store, or a
 #'   provider from [counts_provider()] / [counts_provider_store()]. Give all genes (or a broad set) and choose
 #'   the genes to test with `genes`: the leak coefficients are fitted across the genes of `counts` (see
@@ -56,10 +92,11 @@
 #' @param panel_genes with several windows, genes are processed in panels of at most this many (each a separately
 #'   baked store when counts are on disk), which bounds the memory of the partial sums; every count is still read
 #'   once per pass. Default 3000.
-#' @param calibrate run the toroidal-shift calibration of the niche scale (recommended).
+#' @param calibrate run the toroidal-shift calibration of the paracrine and niche scales (recommended; see
+#'   Details). `FALSE`: plain HC3 standard errors at every scale.
 #' @param calib_cond also calibrate the conditional (all-sender) niche z (secondary output).
 #' @param attribute attribute niche screen hits to senders.
-#' @param B,min_shift number of shifts and minimum shift (microns) of the calibration.
+#' @param B,min_shift number of shifts and minimum shift (microns) of the calibration (both scales).
 #' @param q_thr FDR threshold for the niche screen hits that are attributed.
 #' @param min_cells,min_det,min_exposed,exposed_at testability: receiver types with at least `min_cells`
 #'   cells; genes detected in at least `min_det` of receivers; at least `min_exposed` receivers with exposure
@@ -71,7 +108,7 @@
 #' @param prefilter drop genes detected in fewer than `min_det` of the cells of every receiver type before the
 #'   fit (one cheap detection pass). Such genes have no testable entry; without the prefilter they still enter
 #'   the regression of the leak coefficients across genes.
-#' @param seed seed of the calibration shifts.
+#' @param seed seed of the calibration shifts (the same shifts for both scales).
 #' @param verbose progress messages.
 #' @param region optional region per cell (character or factor; NA = not in a region). The effect of every entry
 #'   is then also estimated within each region, with a test of whether it differs between regions; see
@@ -82,8 +119,13 @@
 #' @param patch_size patch side for `local` (microns).
 #' @param min_cells_region,min_exposed_region a region or patch is used for a receiver type with at least
 #'   `min_cells_region` of its cells, and for an entry with at least `min_exposed_region` exposed receivers.
-#' @param ... further engine settings: `huber`, `scale`, `max_size`, `prior_sd`, `cs_level`, `k`, `sigma_p`,
-#'   `sigma_n`, `bin`.
+#' @param ... further engine settings; any other name is an error. `huber` (Huber constant of the leak
+#'   regression across genes, 1.345), `scale` (expression scale, 100), `max_size`, `prior_sd`, `cs_level`
+#'   (attribution: senders per model, prior effect sizes, credible-set level), `k`, `sigma_p`, `sigma_n`, `bin`,
+#'   `max_k` (exposures, as in [edgeicg_exposures()]; ignored when `ex` is given), `local_p` (entries with a
+#'   heterogeneity p below this are kept in the `local` and `region` detail tables, 0.1).
+#'   A full garbage collection runs after every window to bound peak memory; `options(edgeicg.gc = FALSE)`
+#'   turns it off.
 #' @return an `EdgeICG` object; see [edgeicg_results()].
 #' @export
 edgeicg <- function(counts, coords, types, lib = NULL, spill_edges = NULL, ex = NULL, block_genes = 500L,
@@ -100,6 +142,10 @@ edgeicg <- function(counts, coords, types, lib = NULL, spill_edges = NULL, ex = 
   backend <- if (backend == "r" || !has_rs) "r" else "rust"
   if (is.null(threads)) threads <- if (workers > 0) 1L else 0L
   dots <- list(...)
+  known <- c("huber", "scale", "max_size", "prior_sd", "cs_level", "k", "sigma_p", "sigma_n", "bin", "max_k", "local_p")
+  bad <- setdiff(names(dots), known)
+  if (length(bad) || (length(dots) && is.null(names(dots))))
+    stop("unknown argument(s): ", paste(if (length(bad)) bad else "(unnamed)", collapse = ", "), call. = FALSE)
   opt <- function(nm, def) if (is.null(dots[[nm]])) def else dots[[nm]]
   pv <- counts_provider(counts)
   lev <- if (is.factor(types)) levels(droplevels(types)) else sort(unique(as.character(types)))
@@ -142,8 +188,9 @@ edgeicg <- function(counts, coords, types, lib = NULL, spill_edges = NULL, ex = 
   if (is.null(window_cells)) window_cells <- if (identical(pv$kind, "memory")) Inf else            # a store is read
     min(getOption("edgeicg.window_cells", 50000), ceiling(n / max(1L, workers)))                    # once per sweep
   if (is.null(ex)) ex <- edgeicg_exposures(coords, tcode, K, k = opt("k", 8), sigma_p = opt("sigma_p", 25),
-                                           sigma_n = opt("sigma_n", 150), bin = opt("bin", 10))
-  if (calibrate && is.null(ex$fields)) stop("ex has no niche fields; build it with edgeicg_exposures()")
+                                           sigma_n = opt("sigma_n", 150), bin = opt("bin", 10), max_k = opt("max_k", 400))
+  if (calibrate && (is.null(ex$fields) || is.null(ex$settings$sigma_p)))
+    stop("ex has no niche fields or settings; build it with edgeicg_exposures()")
   xp_b <- .edgeicg_xp(backend, as.integer(threads))
   huber <- opt("huber", 1.345); sc <- opt("scale", 100)
   gi <- NULL
@@ -255,7 +302,9 @@ print.EdgeICG <- function(x, ...) {
   if (!is.null(x$settings$leak_genes)) cat(sprintf("  leak fitted on: %s\n", x$settings$leak_genes))
   nh <- function(f) c(sum(f$q < 0.05 & abs(f$lfc) >= 0.25, na.rm = TRUE), sum(f$q < 0.05, na.rm = TRUE))
   cat("  hits: q < 0.05 and |log2 FC| >= 0.25 (q < 0.05 alone)\n")
-  for (s in c("contact", "paracrine")) { h <- nh(x$scale_fits[[s]]); cat(sprintf("  %-9s %d (%d)\n", s, h[1], h[2])) }
+  h <- nh(x$scale_fits$contact); cat(sprintf("  contact   %d (%d)\n", h[1], h[2]))
+  h <- nh(x$scale_fits$paracrine)
+  cat(sprintf("  paracrine %d (%d)%s\n", h[1], h[2], if (is.null(x$calibration)) ", uncalibrated" else ""))
   h <- nh(x$screen)
   cat(sprintf("  niche     %d (%d)%s\n", h[1], h[2], if (is.null(x$calibration)) ", uncalibrated" else ", screen"))
   if (!is.null(x$attribution) && nrow(x$attribution))

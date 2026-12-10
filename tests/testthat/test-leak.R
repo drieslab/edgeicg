@@ -12,8 +12,12 @@ test_that("leak_genes = 'all' fits lambda on all genes, so tested-gene effects e
   expect_equal(f$genes, intersect(full$genes, sub))
   expect_equal(f$pairs$lambda, full$pairs$lambda)
   expect_equal(f$pairs$mu, full$pairs$mu)
-  for (s in c("contact", "paracrine")) for (m in c("effect", "se", "z"))
-    expect_equal(f$scale_fits[[s]][[m]], full$scale_fits[[s]][[m]][, cols(full, f$genes), drop = FALSE])
+  j <- cols(full, f$genes)
+  for (m in c("effect", "se", "z")) expect_equal(f$scale_fits$contact[[m]], full$scale_fits$contact[[m]][, j, drop = FALSE])
+  # paracrine: the same estimates; the standard errors carry the pair's calibration, a median over the tested genes
+  expect_equal(f$scale_fits$paracrine$effect, full$scale_fits$paracrine$effect[, j, drop = FALSE])
+  expect_equal(f$scale_fits$paracrine$se / sqrt(f$calibration$infl_para),
+               full$scale_fits$paracrine$se[, j, drop = FALSE] / sqrt(full$calibration$infl_para))
   expect_match(f$settings$leak_genes, "^all \\(")
 })
 
