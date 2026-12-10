@@ -5,8 +5,10 @@
 #
 # lambda_tk, mu_tk: Huber regression across genes of the stage-1 contact coefficients on the touching-sender
 # profile and the receiver profile. S is removed per cell and the model refitted (WLS, weights library / mean
-# library, HC3). Niche: marginal screen per sender (Frisch-Waugh on the contact + paracrine design), calibrated
-# by a toroidal-shift null (pair-level variance inflation), then exact attribution over 1- and 2-sender models.
+# library, HC3). Niche: marginal screen per sender (Frisch-Waugh on the contact + paracrine design), then exact
+# attribution over 1- and 2-sender models. HC3 treats cells as independent; the paracrine test and the niche
+# screen, whose exposures are spatially smooth, are calibrated by a toroidal-shift null (pair-level variance
+# inflation).
 #
 # Passes (sweeps.R): 1. stage-1 fit -> a, contact b1 / se1, touching-sender profiles, detection, type means;
 # 2. leak removal, stage-2 fit (effects, HC3, omnibus), niche screen, shift-null sums; 3. attribution sums on
@@ -148,7 +150,7 @@
     rm(F2, B2)
   }
   est <- lapply(tested, function(s) list(g = matrix(NA_real_, P_n, G), se = matrix(NA_real_, P_n, G))); names(est) <- tested
-  omni <- bM <- seM <- Sm <- Sc <- zc0 <- matrix(NA_real_, P_n, G)
+  v12 <- bM <- seM <- Sm <- Sc <- zc0 <- Sp <- matrix(NA_real_, P_n, G)
   QbY_all <- NtYt_all <- vector("list", K)
   STR <- if (length(strata)) vector("list", length(blocks)) else NULL
   for (t in fitted) {
@@ -167,12 +169,9 @@
         for (si in seq_along(tested)) if (!is.na(cis[si])) {
           est[[si]]$g[pp, gi] <- f$coef[cis[si], ]; est[[si]]$se[pp, gi] <- sqrt(f$se2[cis[si], ]) }
         jj <- match(j, z$omj)
-        if (!is.na(jj)) {
-          c1 <- cis[1]; c2 <- cis[2]; v11 <- f$se2[c1, ]; v22 <- f$se2[c2, ]; v12 <- f$om12[jj, ]
-          bb1 <- f$coef[c1, ]; bb2 <- f$coef[c2, ]
-          omni[pp, gi] <- (bb1^2 * v22 - 2 * bb1 * bb2 * v12 + bb2^2 * v11) / pmax(v11 * v22 - v12^2, EPS)
-        }
+        if (!is.na(jj)) v12[pp, gi] <- f$om12[jj, ]
       }
+      for (j in seq_along(z$Zp)) Sp[z$ppp[j], gi] <- colMeans(.shift_fin(f$shp[[j]], z$zzp[[j]], z$wz2p[[j]])^2)
       if (!length(z$nsend)) next
       NtYt_all[[t]][, gi] <- f$NtYt
       for (j in seq_along(z$nsend)) {
@@ -202,21 +201,30 @@
                       testable = ok)
     pairs[[paste0("n_exposed_", s)]] <- ne
   }
-  okc <- fits$contact$testable | fits$paracrine$testable
-  pv_o <- stats::pchisq(omni, df = 2, lower.tail = FALSE); pv_o[!okc] <- NA
-  omni_q <- matrix(stats::p.adjust(pv_o, "BH"), P_n)
   pairs$lambda <- lam; pairs$mu <- mu
 
-  # calibration (pair-level variance inflation from the shift null) and the niche screen
+  # calibration: pair-level variance inflation from the shift null (median over the pair's testable genes of the
+  # mean over shifts of z^2, at least 1), for the paracrine scale and the niche screen
   okn <- fits$niche$testable & !is.na(bM); cal <- NULL
-  pair_med <- function(S) { S[!okn] <- NA; cp <- suppressWarnings(apply(S, 1, stats::median, na.rm = TRUE)); cp[!is.finite(cp)] <- 1; cp }
+  pair_med <- function(S, ok) { S[!ok] <- NA; cp <- suppressWarnings(apply(S, 1, stats::median, na.rm = TRUE)); cp[!is.finite(cp)] <- 1; cp }
   if (calibrate) {
-    cm <- pair_med(Sm); cc <- if (calib_cond) pair_med(Sc) else rep(NA_real_, P_n)
+    cm <- pair_med(Sm, okn); cc <- if (calib_cond) pair_med(Sc, okn) else rep(NA_real_, P_n)
+    cp <- pair_med(Sp, fits$paracrine$testable)
     dd <- abs(zc0 - fits$niche$z); dd[!okn] <- NA
-    cal <- list(infl_marg = pmax(cm, 1), infl_cond = if (calib_cond) pmax(cc, 1) else rep(1, P_n), raw_marg = cm, raw_cond = cc,
+    cal <- list(infl_marg = pmax(cm, 1), infl_cond = if (calib_cond) pmax(cc, 1) else rep(1, P_n), infl_para = pmax(cp, 1),
+                raw_marg = cm, raw_cond = cc, raw_para = cp,
                 shifts = sh, check_shift0 = if (calib_cond) suppressWarnings(max(dd, na.rm = TRUE)) else NA_real_)
   }
   im <- if (is.null(cal)) rep(1, P_n) else cal$infl_marg; ic <- if (is.null(cal)) rep(1, P_n) else cal$infl_cond
+  ip <- if (is.null(cal)) rep(1, P_n) else cal$infl_para
+  sep <- est$paracrine$se * sqrt(ip); zp <- est$paracrine$g / (sep + EPS); zp[!fits$paracrine$testable] <- NA
+  fits$paracrine[c("se", "z", "q")] <- list(sep, zp, matrix(stats::p.adjust(2 * stats::pnorm(-abs(zp)), "BH"), P_n))
+  # omnibus (contact + paracrine, 2 df Wald test) with the calibrated paracrine variance; the HC3 correlation of
+  # the two estimates is kept (covariance x sqrt(inflation))
+  bc <- est$contact$g; bp <- est$paracrine$g; vc <- est$contact$se^2; vp <- est$paracrine$se^2 * ip; v12 <- v12 * sqrt(ip)
+  omni <- (bc^2 * vp - 2 * bc * bp * v12 + bp^2 * vc) / pmax(vc * vp - v12^2, EPS)
+  pv_o <- stats::pchisq(omni, df = 2, lower.tail = FALSE); pv_o[!(fits$contact$testable | fits$paracrine$testable)] <- NA
+  omni_q <- matrix(stats::p.adjust(pv_o, "BH"), P_n)
   seM <- seM * sqrt(im); zM <- bM / (seM + EPS); zM[!okn] <- NA
   qM <- matrix(stats::p.adjust(2 * stats::pnorm(-abs(zM)), "BH"), P_n)
   zC <- fits$niche$z / sqrt(ic)
@@ -301,7 +309,7 @@
        calibration = cal, timing = tm, n_dropped = n_dropped, n_prefiltered = n_prefiltered, n_windows = nrow(win$w))
   for (nm in names(strata)) {
     out[[nm]] <- .strata_collect(nm, match(nm, names(strata)), strata[[nm]], STR, blocks, dz, fitted, pairs, G, K, types,
-                                 smat, tested, exposed_at, fits, okn, im, tmr, min_exposed_region, local_p)
+                                 smat, tested, exposed_at, fits, okn, im, ip, tmr, min_exposed_region, local_p)
     out$timing[nm] <- proc.time()[[3]] - t0 - sum(out$timing)
   }
   out
@@ -368,6 +376,19 @@
       if (sqrt(sum(w^2)) >= min_shift) sh <- rbind(sh, d)
     }
     sh0 <- rbind(c(0L, 0L), sh)
+    # Fields of the three exposure scales on the niche grid, read at shifted positions to build shifted copies of
+    # the exposure design (paracrine null). The grid does not resolve single neighbours: the contact scale is a
+    # field as wide as the median contact distance.
+    cd <- stats::median(sqrt(rowSums((coords[ex$contact$recv, ] - coords[ex$contact$send, ])^2)))
+    flds <- list(contact = .niche_fields(coords, types, K, cd, bin),
+                 paracrine = .niche_fields(coords, types, K, ex$settings$sigma_p, bin), niche = fl)
+    shift1 <- function(f, idx, kk, d) {                               # share of type kk at cells idx, grid shifted by d
+      bk <- f$F[[kk]][cbind((f$gx[idx] - 1L + d[1]) %% f$nx + 1L, (f$gy[idx] - 1L + d[2]) %% f$ny + 1L)]
+      bk / pmax(f$tot[idx] - f$Bc[idx, kk] + bk, EPS)
+    }
+    gsum <- function(Z, h) {                                         # gene-independent shift sums (h: leverage)
+      zz <- colSums(Z^2); list(zz = zz, wz2 = colSums(sweep(Z, 2, zz, "/")^2 / (1 - h)^2 * Z^2))
+    }
   }
 
   ct <- if (is.null(spill_edges)) ex$contact else spill_edges
@@ -406,7 +427,7 @@
   for (t in fitted) {
     z <- dz[[t]]; idx <- z$idx
     A <- cbind(1, z$D); Aw <- A * cw[idx]; Pm <- diag(ncol(A)); Pm[1, 1] <- 0
-    Ginv <- chol2inv(chol(crossprod(Aw, A) + 1e-6 * Pm)); M <- Aw %*% Ginv
+    Ginv <- chol2inv(chol(crossprod(Aw, A) + RIDGE * Pm)); M <- Aw %*% Ginv
     z$A <- A; z$Aw <- Aw; z$Ginv <- Ginv; z$M <- M; z$h <- pmin(rowSums(M * A), 0.99)
     z$pp <- vapply(z$others, function(kk) which(pairs$receiver == t & pairs$sender == kk), 1L)
     # column of each scale per sender (NA = dropped); senders with both contact and paracrine (omnibus)
@@ -425,24 +446,36 @@
     z$npp <- z$pp[match(z$nsend, z$others)]                          # pair row per Nt column
     if (calibrate && length(nc)) {
       z$Zs <- z$zz <- z$wz2 <- z$Qo <- z$hc <- z$QoZs <- z$QoQb <- z$zzC <- z$wz2C <- vector("list", length(nc))
-      gsum <- function(Z, hb) {                                      # gene-independent shift sums
-        zz <- colSums(Z^2); h <- pmin(hb + sweep(Z^2, 2, zz, "/"), 0.99)
-        list(zz = zz, wz2 = colSums(sweep(Z, 2, zz, "/")^2 / (1 - h)^2 * Z^2))
-      }
       for (j in seq_along(nc)) {
-        kk <- z$nsend[j]
-        raw <- vapply(seq_len(nrow(sh0)), function(b) {
-          bk <- fl$F[[kk]][cbind((fl$gx[idx] - 1L + sh0[b, 1]) %% fl$nx + 1L, (fl$gy[idx] - 1L + sh0[b, 2]) %% fl$ny + 1L)]
-          bk / pmax(fl$tot[idx] - fl$Bc[idx, kk] + bk, EPS) }, numeric(length(idx)))
+        raw <- vapply(seq_len(nrow(sh0)), function(b) shift1(fl, idx, z$nsend[j], sh0[b, ]), numeric(length(idx)))
         z$Zs[[j]] <- qr.resid(q, raw * z$sw)
-        g0 <- gsum(z$Zs[[j]], z$h0); z$zz[[j]] <- g0$zz; z$wz2[[j]] <- g0$wz2
+        g0 <- gsum(z$Zs[[j]], .shift_lev(z$Zs[[j]], z$h0)); z$zz[[j]] <- g0$zz; z$wz2[[j]] <- g0$wz2
         if (calib_cond) {
           qo <- qr(z$Nt[, -j, drop = FALSE]); Qo <- qr.Q(qo)
           z$hc[[j]] <- z$h0 + rowSums(Qo^2); z$Qo[[j]] <- Qo[, seq_len(qo$rank), drop = FALSE]
           z$QoZs[[j]] <- crossprod(z$Qo[[j]], z$Zs[[j]]); z$QoQb[[j]] <- crossprod(z$Qo[[j]], z$Qb)
-          gc_ <- gsum(z$Zs[[j]] - z$Qo[[j]] %*% z$QoZs[[j]], z$hc[[j]]); z$zzC[[j]] <- gc_$zz; z$wz2C[[j]] <- gc_$wz2
+          ZC <- z$Zs[[j]] - z$Qo[[j]] %*% z$QoZs[[j]]
+          gc_ <- gsum(ZC, .shift_lev(ZC, z$hc[[j]])); z$zzC[[j]] <- gc_$zz; z$wz2C[[j]] <- gc_$wz2
         }
       }
+    }
+    # Paracrine shift null. For every shift, X is a shifted copy of the exposure design (each sender at each
+    # scale, read from the fields), residualised on the stage-2 design. A shifted paracrine column is tested as the
+    # real one is, adjusted for the exposures that travel with it: residualised on the other columns of X (Zp; hpt
+    # is the leverage of both designs together), against the stage-2 residual (.k_p2b).
+    if (calibrate && any(z$cols$scale == "paracrine")) {
+      As <- A * z$sw; Ms <- M / z$sw; xc <- z$cols[z$cols$scale %in% tested, ]; pj <- which(xc$scale == "paracrine")
+      z$ppp <- z$pp[match(xc$k[pj], z$others)]                         # pair row per paracrine column
+      z$Zp <- lapply(pj, function(j) matrix(0, length(idx), B)); z$hpt <- matrix(0, length(idx), B)
+      for (b in seq_len(B)) {
+        X <- vapply(seq_len(nrow(xc)), function(i) shift1(flds[[xc$scale[i]]], idx, xc$k[i], sh[b, ]), numeric(length(idx)))
+        X <- X * z$sw; X <- X - Ms %*% crossprod(As, X)
+        Gi <- chol2inv(chol(crossprod(X) + RIDGE * diag(ncol(X)))); XG <- X %*% Gi
+        for (j in seq_along(pj)) z$Zp[[j]][, b] <- XG[, pj[j]] / Gi[pj[j], pj[j]]
+        z$hpt[, b] <- pmin(z$h + rowSums(XG * X), 0.99)
+      }
+      gs <- lapply(z$Zp, gsum, h = z$hpt); z$zzp <- lapply(gs, `[[`, "zz"); z$wz2p <- lapply(gs, `[[`, "wz2")
+      rm(As, Ms, X, XG)
     }
     if (length(strata)) {                                            # region / local strata (strata.R)
       ss <- lapply(strata, function(S) .strata_type_setup(z, S$code, length(S$labels), min_cells_region))
@@ -462,7 +495,7 @@
   st <- list(pv = pv, lib = lib, scale = scale, dz = dz, fitted = fitted, types = types, E = E, K = K, P_n = P_n,
              tested = tested, calibrate = calibrate, calib_cond = calib_cond, single = nrow(win$w) == 1L,
              ord = win$ord, wtypes = .edgeicg_window_types(win, types, dz, fitted),
-             strata_D = vapply(strata, function(S) length(S$labels), 1L))
+             strata_D = vapply(strata, function(S) length(S$labels), 1L), gc = !isFALSE(getOption("edgeicg.gc")))
   sh <- if (calibrate) sh else NULL
   list(genes = genes, G = G, n = n, K = K, tested = tested, blocks = blocks, sh = sh, ct = ct, wn = wn, tr = tr,
        ts = ts, het = het, smat = smat, dz = dz, pairs = pairs, fitted = fitted, P_n = P_n, n_dropped = n_dropped,

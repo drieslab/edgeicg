@@ -66,7 +66,7 @@ edgeicg_region_results(fit)   # per entry and region: effect, lfc, z, q; Q and q
 - **Within a region:** the slope of the receiver's leak-corrected expression on its exposure, adjusted for the other senders and scales of the global model, with a region intercept. The leak model stays global.
 - **Between regions:** Cochran's Q over regions, BH within scale (`q_het`).
 - **`pattern`:** `shared`, `specific` (significant in one region), `opposite` (significant in a region, the other direction elsewhere) or `variable`.
-- **Calibration:** at niche scale the region standard errors carry the pair's calibrated variance inflation.
+- **Calibration:** at paracrine and niche scale the region standard errors carry the pair's calibrated variance inflation.
 - **Cost:** about 1.1× the run time.
 
 `local = TRUE` (square patches, no labels) is experimental: its test over patches is calibrated but has little

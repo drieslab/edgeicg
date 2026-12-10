@@ -1,4 +1,5 @@
 EPS <- 1e-9
+RIDGE <- 1e-6                                                       # added to the diagonal of a Gram matrix before inversion
 
 # sum of x by integer index into a length-n vector
 .rsum <- function(x, idx, n) {

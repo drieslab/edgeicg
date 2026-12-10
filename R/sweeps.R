@@ -12,9 +12,9 @@
 .row_fields <- list(
   p1  = c("A", "Aw", "M", "h"),
   p2a = c("Aw", "sw", "Qb", "Nt", "Qo"),
-  p2b = c("A", "M", "h", "sw", "Qb", "h0", "Nt", "Zs", "Qo", "hc", "sg", "sXC", "sNC"),
+  p2b = c("A", "M", "h", "sw", "Qb", "h0", "Nt", "Zs", "Qo", "hc", "sg", "sXC", "sNC", "Zp", "hpt"),
   p3  = c("sw", "Qb", "h0", "Nt"))
-.glob_fields <- c("Ginv", "NtN", "NtNt", "NtQb", "zz", "wz2", "QoZs", "zzC", "wz2C", "QoQb", "ci", "pp",
+.glob_fields <- c("Ginv", "NtN", "NtNt", "NtQb", "zz", "wz2", "QoZs", "zzC", "wz2C", "QoQb", "ci", "pp", "zzp",
                   "others", "nsend", "npp", "omc", "omj")
 
 .sweep_pass <- function(sweep) substr(sweep, 1L, 2L)
@@ -165,8 +165,9 @@
 
 # HC3 sums of the shifted-exposure tests: for each shift s, b_s = Z_s'Y / zz_s and its HC3 variance
 # v_s = W_s'Y^2 - 2 b_s (W_s Z_s)'Y + b_s^2 sum(W_s Z_s^2); the three products are sums over cells.
-.shift_sums <- function(st, Z, hb, zz, Y, Y2) {
-  h <- pmin(hb + sweep(Z^2, 2, zz, "/"), 0.99)
+# h: leverage of the base design with the tested column (.shift_lev adds the column to a base leverage hb).
+.shift_lev <- function(Z, hb, zz = colSums(Z^2)) pmin(hb + sweep(Z^2, 2, zz, "/"), 0.99)
+.shift_sums <- function(st, Z, h, zz, Y, Y2) {
   W <- sweep(Z, 2, zz, "/")^2 / (1 - h)^2
   list(zy = st$xp(Z, Y), wy2 = st$xp(W, Y2), wzy = st$xp(W * Z, Y))
 }
@@ -181,13 +182,18 @@
   out <- list(se2 = st$xp(z$M^2, R2))
   if (length(z$omj)) out$om12 <- st$xp(z$M[, z$omc[, 1], drop = FALSE] * z$M[, z$omc[, 2], drop = FALSE], R2)
   Yt <- if (length(z$nsend)) Y * z$sw - st$mp(z$Qb, f$QbY) else NULL
+  Rs <- if (length(z$sg) || length(z$Zp)) Rr * z$sw
   if (length(z$sg)) {                                                # region / local strata (strata.R)
-    rs <- Rr * z$sw
     out$str <- lapply(seq_along(z$sg), function(k) list(
-      cp = .strata_sums(z$sg[[k]], z$sXC[[k]], rs, st$strata_D[k]),
+      cp = .strata_sums(z$sg[[k]], z$sXC[[k]], Rs, st$strata_D[k]),
       nt = if (!is.null(Yt)) .strata_sums(z$sg[[k]], z$sNC[[k]], Yt, st$strata_D[k])))
   }
-  rm(Rr)
+  if (length(z$Zp)) {                                                # paracrine shift null: stage-2 residual
+    Rs2 <- Rs^2
+    out$shp <- lapply(seq_along(z$Zp), function(j) .shift_sums(st, z$Zp[[j]], z$hpt, z$zzp[[j]], Rs, Rs2))
+    rm(Rs2)
+  }
+  rm(Rr, Rs)
   if (!length(z$nsend)) return(out)
   nn <- length(z$nsend); v11 <- matrix(0, nn, ncol(Y))
   for (j in seq_len(nn)) {
@@ -198,11 +204,11 @@
   if (st$calibrate) {
     Y2 <- Yt^2; out$sh <- out$shc <- vector("list", nn)
     for (j in seq_len(nn)) {
-      out$sh[[j]] <- .shift_sums(st, z$Zs[[j]], z$h0, z$zz[[j]], Yt, Y2)
+      out$sh[[j]] <- .shift_sums(st, z$Zs[[j]], .shift_lev(z$Zs[[j]], z$h0, z$zz[[j]]), z$zz[[j]], Yt, Y2)
       if (st$calib_cond) {
         Yo <- Yt - st$mp(z$Qo[[j]], f$QoYt[[j]])
         ZC <- z$Zs[[j]] - st$mp(z$Qo[[j]], z$QoZs[[j]])
-        out$shc[[j]] <- .shift_sums(st, ZC, z$hc[[j]], z$zzC[[j]], Yo, Yo^2)
+        out$shc[[j]] <- .shift_sums(st, ZC, .shift_lev(ZC, z$hc[[j]], z$zzC[[j]]), z$zzC[[j]], Yo, Yo^2)
       }
     }
   }

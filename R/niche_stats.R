@@ -1,17 +1,5 @@
 # Niche-scale statistics shared by the engine.
 
-# Estimates and HC3 covariance for models with columns S (1 or 2) of Nt (residualised niche columns), all
-# genes (columns of Yt) at once. Leverage decomposes: h = h0 (base design) + h(Nt[, S]).
-.niche_ols <- function(Nt, Yt, h0, S) {
-  Z <- Nt[, S, drop = FALSE]; Gi <- solve(crossprod(Z)); B <- Gi %*% crossprod(Z, Yt)
-  M <- Z %*% Gi
-  h <- pmin(h0 + rowSums(M * Z), 0.99)
-  R2 <- ((Yt - Z %*% B) / (1 - h))^2
-  out <- list(b = B, v11 = colSums(M[, 1]^2 * R2))
-  if (length(S) > 1) { out$v22 <- colSums(M[, 2]^2 * R2); out$v12 <- colSums(M[, 1] * M[, 2] * R2) }
-  out
-}
-
 # log approximate Bayes factor (normal approximation, multivariate) vs no effect, Gaussian prior with sd tau on the raw
 # effect, averaged over the prior grid (rows of tau1 / tau2).
 .labf <- function(f, tau1, tau2 = NULL) {
@@ -25,16 +13,6 @@
   }
   L <- sapply(seq_len(nrow(tau1)), one); if (is.null(dim(L))) L <- matrix(L, nrow = 1)
   mx <- apply(L, 1, max); mx + log(rowMeans(exp(L - mx)))
-}
-
-# HC3 z for each column of Z (shifted exposures, weighted and residualised like the design), all genes:
-# b = Z'Y / Z'Z; variance expanded so that every shift is three matrix products.
-.shift_z <- function(Z, Y, Y2, h_base) {
-  zz <- colSums(Z^2); b <- crossprod(Z, Y) / zz
-  h <- pmin(h_base + sweep(Z^2, 2, zz, "/"), 0.99)
-  W <- sweep(Z, 2, zz, "/")^2 / (1 - h)^2
-  v <- crossprod(W, Y2) - 2 * b * crossprod(W * Z, Y) + b^2 * colSums(W * Z^2)
-  b / sqrt(pmax(v, EPS))
 }
 
 # Huber regression across genes of a pair's contact coefficients on the touching-sender profile (lambda) and

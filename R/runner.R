@@ -2,6 +2,7 @@
 
 # Full garbage collection between windows. Per-type temporaries are large (cells of the type x block genes) and R
 # otherwise raises its collection threshold as the heap grows, so dead matrices accumulate across types and blocks.
+# options(edgeicg.gc = FALSE) turns it off (read at setup, carried to the workers in the state).
 .edgeicg_gc <- function(st) if (!isFALSE(st$gc)) invisible(gc(verbose = FALSE, full = TRUE))
 
 # Daemons free and allocate many per-type matrices of a few MB. Without tuning, the system allocator keeps the freed

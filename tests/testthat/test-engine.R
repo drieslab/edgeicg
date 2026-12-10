@@ -51,6 +51,8 @@ test_that("windowed runs (cell streaming) equal the one-window run", {
     expect_equal(f$screen$z, one$screen$z, tolerance = 1e-8)
     expect_equal(f$cond$z, one$cond$z, tolerance = 1e-8)
     expect_equal(f$calibration$raw_marg, one$calibration$raw_marg, tolerance = 1e-8)
+    expect_equal(f$calibration$raw_para, one$calibration$raw_para, tolerance = 1e-8)
+    expect_equal(f$omni, one$omni, tolerance = 1e-8)
     expect_equal(f$attribution$alpha, one$attribution$alpha, tolerance = 1e-8)
   }
 })
@@ -132,4 +134,43 @@ test_that("min_cells = NULL is twice the coefficients of a receiver type's fit, 
   K <- length(unique(sim$types))
   f <- edgeicg(sim$counts, sim$coords, sim$types, lib = sim$lib, B = 8, min_shift = 150, verbose = FALSE)
   expect_equal(f$settings$min_cells, min(60L, 2L * (1L + 3L * (K - 1L))))
+})
+
+test_that("unknown arguments are an error, not silently ignored", {
+  expect_error(edgeicg(sim$counts, sim$coords, sim$types, lib = sim$lib, verbose = FALSE, sigma_P = 30), "unknown argument")
+})
+
+test_that("paracrine calibration: no inflation without spatial trends", {
+  f <- edgeicg(sim$counts, sim$coords, sim$types, lib = sim$lib, B = 8, min_shift = 150, attribute = FALSE, verbose = FALSE)
+  expect_true(all(f$calibration$raw_para > 0.6 & f$calibration$raw_para < 1.2))
+  expect_true(all(f$calibration$infl_para >= 1))
+})
+
+test_that("paracrine calibration: smooth expression trends inflate the test, and the shift null corrects it", {
+  # cell types in domains, every gene with its own smooth spatial trend, no neighbour effects
+  s0 <- simulate_edgeicg(n = 4000, G = 100, seed = 2, gamma = 0)
+  set.seed(2); G <- 100; tc <- match(s0$types, sort(unique(s0$types)))
+  prof <- matrix(stats::rlnorm(3 * G), 3); prof <- prof / rowSums(prof)
+  trend <- sapply(seq_len(G), function(g) {
+    a <- stats::runif(1, 0, pi)
+    sin(2 * pi * (s0$coords %*% c(cos(a), sin(a))) / stats::runif(1, 200, 400) + stats::runif(1, 0, 2 * pi)) })
+  mu <- 300 * prof[tc, ] * exp(0.6 * trend)
+  counts <- Matrix::t(Matrix::Matrix(matrix(stats::rpois(length(mu), mu), nrow(mu)), sparse = TRUE))
+  rownames(counts) <- sprintf("g%03d", seq_len(G))
+  run <- function(...) edgeicg(counts, s0$coords, s0$types, B = 8, min_shift = 150, attribute = FALSE, backend = "r",
+                               verbose = FALSE, ...)
+  f <- run(); f0 <- run(calibrate = FALSE); w <- run(window_cells = 900)
+  nq <- function(x) sum(x$scale_fits$paracrine$q < 0.05, na.rm = TRUE)
+  expect_true(all(f$calibration$infl_para > 2))
+  expect_gt(nq(f0), 50); expect_lt(nq(f), nq(f0) / 5)
+  # calibrate = FALSE: plain HC3 for the paracrine scale; the calibrated fit differs by the pair inflation only
+  expect_null(f0$calibration)
+  expect_equal(f$scale_fits$paracrine$se, f0$scale_fits$paracrine$se * sqrt(f$calibration$infl_para))
+  expect_equal(f$scale_fits$paracrine$effect, f0$scale_fits$paracrine$effect)
+  expect_equal(f$scale_fits$contact, f0$scale_fits$contact)
+  expect_lt(sum(f$omni_q < 0.05, na.rm = TRUE), sum(f0$omni_q < 0.05, na.rm = TRUE) / 2)   # omnibus: calibrated variance
+  # several windows: the same inflation
+  expect_gt(w$n_windows, 3L)
+  expect_equal(w$calibration$raw_para, f$calibration$raw_para, tolerance = 1e-8)
+  expect_equal(w$scale_fits$paracrine$z, f$scale_fits$paracrine$z, tolerance = 1e-8)
 })

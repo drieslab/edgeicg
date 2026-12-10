@@ -47,7 +47,7 @@ fit <- edgeicg(sim$counts, sim$coords, sim$types, min_shift = 150, B = 8, verbos
 fit
 ```
 
-`min_shift` and `B` set the spatial calibration of the niche scale: `B` toroidal shifts of at least `min_shift`
+`min_shift` and `B` set the spatial calibration of the paracrine and niche scales: `B` toroidal shifts of at least `min_shift`
 µm. The defaults (450 µm, 30 shifts) are meant for whole sections. This simulated tissue is small, so the example
 uses smaller values.
 

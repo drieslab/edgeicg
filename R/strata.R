@@ -11,7 +11,7 @@
 # gene-independent sums (n_d, mean_d(x~_j), sum_d xc_j^2), so strata add one sum per column and two per stratum
 # to pass 2. The standard error is model-based within the stratum (residual variance of the stratum fit), so
 # the variance may differ between strata. The niche screen uses the same algebra with its residualised columns
-# (Nt) and residual (Yt), b = 0, and the pair's calibrated variance inflation.
+# (Nt) and residual (Yt), b = 0. Paracrine and niche standard errors carry the pair's calibrated variance inflation.
 #
 # Between strata: Cochran's Q = sum_d (b_d - b_bar)^2 / se_d^2 (df = strata - 1, b_bar the inverse-variance
 # mean), tau^2 (DerSimonian-Laird) and, for patches, empirical-Bayes shrunken patch effects.
@@ -231,7 +231,7 @@ edgeicg_local_results <- function(x, scale = c("contact", "paracrine", "niche"),
 
 # Engine finalisation for one strata set (nm: "region" or "local"; k: its index in the set list).
 .strata_collect <- function(nm, k, S, STR, blocks, dz, fitted, pairs, G, K, types, smat, tested, exposed_at, fits,
-                            okn, im, tmr, min_exposed_region, local_p) {
+                            okn, im, ip, tmr, min_exposed_region, local_p) {
   D <- length(S$labels); P_n <- nrow(pairs); local <- nm == "local"
   exq <- .strata_exposure(S$code, D, types, pairs, smat, tested, exposed_at, need_dx = FALSE)
   if (!local) {
@@ -266,8 +266,9 @@ edgeicg_local_results <- function(x, scale = c("contact", "paracrine", "niche"),
       for (jj in seq_along(g$cp)) {
         cl <- z$cols[g$cp[jj] - 1L, ]; pp <- z$pp[match(cl$k, z$others)]
         rows <- (jj - 1L) * D + seq_len(D)
-        put(cl$scale, pp, gi, .strata_fit(e$coef[jj, ], g$nd, g$xbar[, jj], g$sxx[, jj], sm$cp$r1, sm$cp$r2,
-                                          sm$cp$c[rows, , drop = FALSE]))
+        fb <- .strata_fit(e$coef[jj, ], g$nd, g$xbar[, jj], g$sxx[, jj], sm$cp$r1, sm$cp$r2, sm$cp$c[rows, , drop = FALSE])
+        if (cl$scale == "paracrine") fb$se <- fb$se * sqrt(ip[pp])       # the pair's calibrated variance inflation
+        put(cl$scale, pp, gi, fb)
       }
       for (j in seq_along(z$nsend)) {
         if (is.null(sm$nt)) break
